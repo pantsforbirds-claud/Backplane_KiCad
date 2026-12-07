@@ -391,6 +391,16 @@ jobs:
 
       # Separate from packaging so the archive is uploaded even when a regression
       # fails; failing runs can then be reproduced from the artifact.
+      # PFB (t-1631): the GTK GUI aborts ("No image loaders are configured") when the bundle's gdk-pixbuf can't
+      # decode its icons on a host without desktop files (t-1629 found it on bp.13.5's glycin build; upstream #36
+      # builds a glycin-free one). Release gate: PNG and SVG decode with no MIME database and no loader env.
+      - name: Bundle decodes PNG and SVG on a bare host (PFB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LD_LIBRARY_PATH
+          /usr/bin/python3 scripts/pfb-pixbuf-check.py "release/${archive_root}"
+
       - name: Run IPC regressions against the relocated runtime
         shell: bash
         run: |

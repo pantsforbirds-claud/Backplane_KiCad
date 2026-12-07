@@ -21,7 +21,10 @@ headless IPC that Backplane runs. We fix bugs and add features here; we don't fi
 - `pfb-linux-release.yml`: the Linux x86_64 runtime, built on GitHub-hosted `ubuntu-24.04` in an
   `ubuntu:26.04` container with ccache. A tag `backplane-kicad-v*-pfb.*` publishes the runtime tarball,
   its `-source` tarball (GPL-3.0: the corresponding source), the pinned library sources and `SHA256SUMS`.
-  `workflow_dispatch` (input `ref`) builds without publishing.
+  `workflow_dispatch` (input `ref`) builds without publishing. Besides upstream's checks it runs
+  `scripts/pfb-pixbuf-check.py`: the bundle's own gdk-pixbuf must decode PNG and SVG with no MIME database
+  and no loader environment, or the GTK GUI aborts on a server ("No image loaders are configured";
+  bp.13.5 fails it, the glycin-free gdk-pixbuf of upstream #36 passes).
 - `pfb-cache-promote.yml`: saves a successful build's compiler cache as the default branch's single
   rolling cache entry, so every branch and tag restores it warm.
 
