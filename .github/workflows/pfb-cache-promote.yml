@@ -1,0 +1,126 @@
+name: PFB KiCad cache promote
+
+# A run can restore only its own ref's caches and the default branch's (pfb/master). Tag and
+# sync-branch builds (pfb-linux-release.yml) therefore upload their compiler cache as a 1-day artifact
+# ccache-linux-x86_64-<sha>, and this workflow, which runs on the default branch, saves it there as the
+# one rolling entry every later build restores. Adapted from upstream's backplane-cache-promote.yml
+# (Linux only). Only a successful push or workflow_dispatch run of this repo's own build is promoted;
+# only older cache entries of the same family are deleted, never artifacts or runs.
+on:
+  workflow_run:
+    workflows:
+      - PFB KiCad Linux release
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The build run whose compiler cache to promote
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pfb-cache-promote
+  cancel-in-progress: false
+
+env:
+  RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      artifact: ${{ steps.gate.outputs.artifact }}
+    steps:
+      - name: A successful build of ours, and its own artifact
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "bad run id: $RUN_ID" >&2; exit 1; }
+          IFS=$'\t' read -r CONCLUSION EVENT HEAD_REPO HEAD_SHA WF_PATH < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            -q '[.conclusion // "", .event, .head_repository.full_name, .head_sha, .path] | @tsv')
+          if [ "$WF_PATH" != .github/workflows/pfb-linux-release.yml ]; then
+            echo "::notice::run $RUN_ID is $WF_PATH, not our build: nothing promoted"; exit 0
+          fi
+          if [ "$CONCLUSION" != success ] || ! [[ "$EVENT" =~ ^(push|workflow_dispatch)$ ]] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::notice::run $RUN_ID is $CONCLUSION/$EVENT from $HEAD_REPO: nothing promoted"; exit 0
+          fi
+          # a dispatched build checks out inputs.ref, so its artifact is named by that commit: take the one it has
+          name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            -q '[.artifacts[] | select(.expired == false and (.name | test("^ccache-linux-x86_64-[0-9a-f]{40}$"))) | .name][0] // ""')
+          if [ -z "$name" ]; then echo "::notice::run $RUN_ID uploaded no compiler cache"; exit 0; fi
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          echo "promoting $name from run $RUN_ID (${HEAD_SHA:0:10})" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: gate
+    if: needs.gate.outputs.artifact != ''
+    runs-on: ubuntu-24.04
+    # The build's own container, so ~ and the compression match its restore
+    container:
+      image: ubuntu:26.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+    outputs:
+      key: ${{ steps.unpack.outputs.key }}
+    steps:
+      - name: Tools the build container has
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates zstd
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.gate.outputs.artifact }}
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/in
+      - name: Unpack
+        id: unpack
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix=$(tr -d '[:space:]' < "$RUNNER_TEMP/in/ccache/key-prefix")
+          [[ "$prefix" =~ ^kicad-ccache-Linux-[0-9a-f]{12}-$ ]] || { echo "bad key prefix: $prefix" >&2; exit 1; }
+          mkdir -p ~/.cache/ccache
+          tar -C ~/.cache/ccache -xf "$RUNNER_TEMP/in/ccache/data.tar" --no-same-owner
+          rm -rf "$RUNNER_TEMP/in"; du -sh ~/.cache/ccache
+          # never replace the entry with an empty or evicted cache
+          n=$(find ~/.cache/ccache -type f | wc -l); [ "$n" -ge 1000 ] || { echo "only $n files: not promoted" >&2; exit 1; }
+          echo "key=${prefix}main-$RUN_ID" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.unpack.outputs.key }}
+
+  # The default branch keeps one compiler cache entry: the newest.
+  prune:
+    needs: [gate, linux]
+    if: needs.linux.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep one rolling entry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          mapfile -t entries < <(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/caches?ref=$REF&key=kicad-ccache-Linux-&sort=created_at&direction=desc&per_page=100" \
+            -q '.actions_caches[] | "\(.id) \(.key)"')
+          for i in "${!entries[@]}"; do
+            if [ "$i" -eq 0 ]; then echo "kept ${entries[$i]}" | tee -a "$GITHUB_STEP_SUMMARY"; continue; fi
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/${entries[$i]%% *}"
+            echo "deleted ${entries[$i]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

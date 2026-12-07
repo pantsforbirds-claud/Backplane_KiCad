@@ -1,0 +1,136 @@
+name: PFB upstream sync
+
+# Weekly merge of the upstream repo we fork into a branch sync/upstream-<date>-<sha>, then a PR into
+# our branch. Merge, never rebase, never force-push: our patches stay visible as the diff to
+# upstream. No PR is merged by this workflow.
+# - Clean merge: the merge goes to sync/upstream-..., and a PR into our branch lists the upstream
+#   commits and the files they touch that need a look (SYNC_WATCH).
+# - Conflict: nothing is merged. The upstream tip goes to sync/upstream-...-conflict and a DRAFT PR
+#   into our branch names the conflicting files. Resolve it by hand on that branch:
+#     git switch sync/upstream-...-conflict && git merge origin/<our branch>   # resolve, commit, push
+#   then mark the PR ready.
+# Token: secret PFB_SYNC_TOKEN (fine-grained PAT on this repo: Contents, Workflows, Pull requests and
+# Actions read/write) when set. GitHub refuses a push with the workflow token when the merge brings
+# upstream changes to .github/workflows, and a PR opened with a PAT starts its checks itself.
+# The repo's settings are in `env` below: the same file serves each of our forks.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: pfb-upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: BackplaneWorks/Backplane_KiCad
+  UPSTREAM_BRANCH: backplane/master
+  OUR_BRANCH: pfb/master
+  # Paths whose upstream changes the PR body calls out (space-separated git pathspecs)
+  SYNC_WATCH: ".github/workflows/backplane-linux-release.yml .github/workflows/backplane-cache-promote.yml BACKPLANE_VERSION"
+  # A workflow to build each clean sync branch with (workflow_dispatch, input `ref`); empty = none
+  SYNC_BUILD: "pfb-linux-release.yml"
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out our branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OUR_BRANCH }}
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ secrets.PFB_SYNC_TOKEN || github.token }}
+
+      - name: Merge upstream
+        id: merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PFB_SYNC_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "pfb-upstream-sync"
+          git config user.email "pfb-upstream-sync@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags --filter=blob:none upstream "$UPSTREAM_BRANCH"
+          up="$(git rev-parse FETCH_HEAD)"
+          if git merge-base --is-ancestor "$up" HEAD; then
+            echo "Already contains upstream ${UPSTREAM_REPO}@${up}" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          branch="sync/upstream-$(date -u +%Y%m%d)-${up:0:10}"
+          if git ls-remote --exit-code --heads origin "$branch" "${branch}-conflict" >/dev/null; then
+            echo "$branch exists already: nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="$(git merge-base "$up" HEAD)"
+          {
+            echo "Upstream: \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` ${up}"
+            echo "Our branch: \`${OUR_BRANCH}\` $(git rev-parse HEAD)"
+            echo
+            echo "Upstream commits since the last sync ($(git rev-list --count "$base..$up")):"
+            echo '```'
+            git log --oneline --no-decorate "$base..$up" | head -200
+            echo '```'
+            echo
+            echo "Behind/ahead before this merge: $(git rev-list --count "HEAD..$up") behind, $(git rev-list --count "$up..HEAD") ahead."
+            if [ -n "$SYNC_WATCH" ]; then
+              # shellcheck disable=SC2086
+              watched="$(git diff --name-only "$base" "$up" -- $SYNC_WATCH || true)"
+              if [ -n "$watched" ]; then
+                echo
+                echo "**Upstream changed these watched paths; check whether our copies need the same change:**"
+                echo '```'; echo "$watched"; echo '```'
+              fi
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          git switch -c "$branch"
+          if git merge --no-ff --no-edit -m "Merge upstream ${UPSTREAM_REPO}@${UPSTREAM_BRANCH} ${up:0:10}" "$up"; then
+            git push origin "$branch"
+            echo "state=merged" >> "$GITHUB_OUTPUT"
+          else
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            git merge --abort
+            git push origin "$up:refs/heads/${branch}-conflict"
+            branch="${branch}-conflict"
+            {
+              echo
+              echo "**The merge conflicts.** Nothing was merged. Conflicting files:"
+              echo '```'; echo "$conflicts"; echo '```'
+              echo "Resolve on this branch: \`git switch ${branch} && git merge origin/${OUR_BRANCH}\`, fix, commit, push, then mark this PR ready."
+            } >> "$RUNNER_TEMP/body.md"
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          fi
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "up=$up" >> "$GITHUB_OUTPUT"
+
+      - name: Open the pull request
+        if: steps.merge.outputs.state == 'merged' || steps.merge.outputs.state == 'conflict'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PFB_SYNC_TOKEN || github.token }}
+          HAS_PAT: ${{ secrets.PFB_SYNC_TOKEN != '' }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          UP: ${{ steps.merge.outputs.up }}
+          STATE: ${{ steps.merge.outputs.state }}
+        run: |
+          set -euo pipefail
+          draft=(); title="Sync upstream ${UPSTREAM_REPO} ${UP:0:10}"
+          if [ "$STATE" = conflict ]; then draft=(--draft); title="$title (conflicts)"; fi
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$OUR_BRANCH" --head "$BRANCH" "${draft[@]}" \
+            --title "$title" --body-file "$RUNNER_TEMP/body.md")"
+          echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A PR opened with the workflow token starts no workflow: start the build here
+          if [ "$STATE" = merged ] && [ -n "$SYNC_BUILD" ]; then
+            [ "$HAS_PAT" = true ] || echo "::notice::no PFB_SYNC_TOKEN: the PR's own checks won't start; dispatching $SYNC_BUILD"
+            gh workflow run "$SYNC_BUILD" --repo "$GITHUB_REPOSITORY" --ref "$OUR_BRANCH" -f ref="$BRANCH"
+            echo "build dispatched: $SYNC_BUILD on $BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
