@@ -30,6 +30,7 @@ concurrency:
 
 env:
   UPSTREAM_REPO: BackplaneWorks/Backplane_KiCad
+  # a branch, or @latest-release: upstream's newest release tag
   UPSTREAM_BRANCH: backplane/master
   OUR_BRANCH: pfb/master
   # Paths whose upstream changes the PR body calls out (space-separated git pathspecs)
@@ -60,17 +61,32 @@ jobs:
           git config user.name "pfb-upstream-sync"
           git config user.email "pfb-upstream-sync@users.noreply.github.com"
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
-          git fetch --no-tags --filter=blob:none upstream "$UPSTREAM_BRANCH"
-          up="$(git rev-parse FETCH_HEAD)"
+          if [ "$UPSTREAM_BRANCH" = "@latest-release" ]; then
+            # follow upstream's releases, not its branch: the newest non-prerelease tag
+            UPSTREAM_BRANCH="$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq .tag_name)"
+            git fetch --no-tags --filter=blob:none upstream "refs/tags/${UPSTREAM_BRANCH}"
+          else
+            git fetch --no-tags --filter=blob:none upstream "$UPSTREAM_BRANCH"
+          fi
+          echo "UPSTREAM_BRANCH=$UPSTREAM_BRANCH" >> "$GITHUB_ENV"
+          up="$(git rev-parse 'FETCH_HEAD^{commit}')"
           if git merge-base --is-ancestor "$up" HEAD; then
             echo "Already contains upstream ${UPSTREAM_REPO}@${up}" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
           fi
           branch="sync/upstream-$(date -u +%Y%m%d)-${up:0:10}"
-          if git ls-remote --exit-code --heads origin "$branch" "${branch}-conflict" >/dev/null; then
-            echo "$branch exists already: nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
-          fi
+          for b in "$branch" "${branch}-conflict"; do
+            git ls-remote --exit-code --heads origin "$b" >/dev/null || continue
+            # a run that pushed the branch but could not open its PR: open it now
+            if [ "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$b" --state all --json number --jq length)" != 0 ]; then
+              echo "$b and its PR exist already: nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "state=current" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            st=merged; [ "$b" = "$branch" ] || st=conflict
+            printf 'Upstream: `%s@%s` %s\n\nThe branch was pushed by an earlier run that could not open this PR; compare it with `%s` for the details.\n' \
+              "$UPSTREAM_REPO" "$UPSTREAM_BRANCH" "$up" "$OUR_BRANCH" > "$RUNNER_TEMP/body.md"
+            { echo "state=$st"; echo "branch=$b"; echo "up=$up"; } >> "$GITHUB_OUTPUT"; exit 0
+          done
           base="$(git merge-base "$up" HEAD)"
           {
             echo "Upstream: \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` ${up}"
@@ -125,6 +141,11 @@ jobs:
           set -euo pipefail
           draft=(); title="Sync upstream ${UPSTREAM_REPO} ${UP:0:10}"
           if [ "$STATE" = conflict ]; then draft=(--draft); title="$title (conflicts)"; fi
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/permissions/workflow" --jq .can_approve_pull_request_reviews 2>/dev/null)" = false ] \
+             && [ "$HAS_PAT" != true ]; then
+            echo "::error::$BRANCH is pushed, but this repo doesn't let GitHub Actions create pull requests (Settings > Actions > General > Workflow permissions: 'Allow GitHub Actions to create and approve pull requests'), and there is no PFB_SYNC_TOKEN. Fix that and re-run: the PR is opened then."
+            exit 1
+          fi
           url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$OUR_BRANCH" --head "$BRANCH" "${draft[@]}" \
             --title "$title" --body-file "$RUNNER_TEMP/body.md")"
           echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"
