@@ -92,6 +92,14 @@ jobs:
       - name: Context actions belong to a tool of their prefix
         run: python3 scripts/backplane-context-actions-test.py
 
+      # pfb.2: who may undo over the API (qa_common's test, built alone; qa_common is not built here)
+      - name: Co-edit undo policy unit test
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -DBACKPLANE_COEDIT_POLICY_STANDALONE -DKICOMMON_DLL -Iinclude \
+            qa/tests/common/test_backplane_coedit_policy.cpp common/backplane_coedit_policy.cpp \
+            -o "$RUNNER_TEMP/coedit-policy-test"
+          "$RUNNER_TEMP/coedit-policy-test" --log_level=test_suite
+
       # The cache lives on main only (backplane-cache-promote.yml on main saves it from this run's
       # artifact): every branch and tag restores main's latest entry for this toolchain. A compiler
       # is known by its contents (CCACHE_COMPILERCHECK), so an image update misses.
@@ -475,6 +483,10 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
             scripts/backplane-embed-align-comment-check.py "release/${archive_root}/bin/kicad" \
             "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/align-comment"
+          # pfb.2: UndoAgentChange's actor check, the session owner, undo records, notices
+          LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/ipc-smoke-venv/bin/python" \
+            scripts/backplane-coedit-undo-actor-check.py "release/${archive_root}/bin/kicad" \
+            "release/${archive_root}/bin/kicad-cli" --out "$RUNNER_TEMP/embed-x11/coedit-undo-actor"
 
       - name: Upload embedded GUI screenshots
         if: always() && env.archive_root != ''

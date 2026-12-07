@@ -63,6 +63,7 @@ set( QA_COMMON_SRCS
     test_wx_grid.cpp
     test_embedded_file_compress.cpp
     test_embed_host_order.cpp
+    test_backplane_coedit_policy.cpp
     test_embed_click_focus.cpp
     test_documents_base.cpp
     test_env_paths.cpp

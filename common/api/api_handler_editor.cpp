@@ -21,6 +21,7 @@
 #include <api/api_handler_editor.h>
 #include <api/proto_merge.h>
 #include <backplane_coedit.h>
+#include <backplane_coedit_policy.h>
 #include <commit.h>
 #include <json_common.h>
 #include <wx/timer.h>
@@ -1123,6 +1124,9 @@ HANDLER_RESULT<kiapi::backplane::coedit::GetChangesResponse> API_HANDLER_EDITOR:
 
         out->set_rebased( c.rebased );
         out->set_undo( c.undo );
+        out->set_undid( c.undid );
+        out->set_undid_actor( c.undidActor );
+        out->set_redo( c.redo );
     }
 
     response.set_last( COEDIT::LastSeq() );
@@ -1499,9 +1503,33 @@ API_HANDLER_EDITOR::handleUndoAgentChange(
     if( std::optional<ApiResponseStatus> busy = checkForBusy() )
         return tl::unexpected( *busy );
 
+    // Who may take back what (docs/backplane/coedit.md, "Who may undo"): the caller's own changes;
+    // the session owner any agent's; the person's only in KiCad.  A wrong owner key is refused,
+    // never treated as no key.
+    COEDIT::UNDO_CALLER caller;
+    caller.actor = COEDIT::ActorForClient( aCtx.ClientName );
+
     kiapi::backplane::coedit::UndoAgentChangeResponse response;
-    std::string                                       error;
-    response.set_undone( undoChangeBySeq( aCtx.Request.seq(), error ) );
+
+    if( !aCtx.Request.owner_key().empty() )
+    {
+        if( !COEDIT::SESSION_OWNER::Check( aCtx.Request.owner_key() ) )
+        {
+            response.set_undone( false );
+            response.set_error( "not the session owner's key; nothing undone" );
+            return response;
+        }
+
+        caller.sessionOwner = true;
+    }
+
+    std::string           error;
+    std::vector<uint64_t> takenBack;
+    response.set_undone( undoChangeBySeq( aCtx.Request.seq(), error, &caller, &takenBack ) );
     response.set_error( error );
+
+    for( uint64_t seq : takenBack )
+        response.add_taken_back( seq );
+
     return response;
 }

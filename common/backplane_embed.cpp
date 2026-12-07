@@ -371,7 +371,10 @@ bool BACKPLANE_EMBED::Enable( uint64_t aParent, uint64_t aToplevel )
                                      { "modified", aChange.modified },
                                      { "deleted", aChange.deleted },
                                      { "rebased", aChange.rebased },
-                                     { "undo", aChange.undo } };
+                                     { "undo", aChange.undo },
+                                     { "undid", aChange.undid },
+                                     { "undid_actor", aChange.undidActor },
+                                     { "redo", aChange.redo } };
                 PushEvent( EMBED_EVENT_TYPE::DOCUMENT_EDITED, EMBED_FRAME_INFO(), j.dump() );
             } );
 

@@ -273,12 +273,34 @@ bool SCH_EDIT_FRAME::UndoRedoForActor( bool aUndo )
     if( idx < 0 )
         return false;
 
+    // An API client's own undo or redo (RunAction) never takes another actor's newer change on
+    // the same items with it, as UndoAgentChange (docs/backplane/coedit.md)
+    if( COEDIT::AgentActing() )
+    {
+        COEDIT::UNDO_CALLER caller;
+        caller.actor = COEDIT::CurrentActor();
+
+        if( std::string why = stack.UndoRefusalAt( idx, caller ); !why.empty() )
+        {
+            COEDIT::NOTICE notice;
+            notice.kind = aUndo ? "undo_refused" : "redo_refused";
+            notice.actor = caller.actor;
+            notice.doc = "sch";
+            notice.json = nlohmann::json( { { "seq", stack.m_CommandsList[idx]->GetSeq() },
+                                            { "why", why } } ).dump();
+            COEDIT::PostNotice( notice );
+            return false;
+        }
+    }
+
     takeBack( aUndo, idx );
     return true;
 }
 
 
-bool SCH_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError )
+bool SCH_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError,
+                                      const COEDIT::UNDO_CALLER* aCaller,
+                                      std::vector<uint64_t>* aTakenBack )
 {
     int idx = -1;
 
@@ -294,8 +316,16 @@ bool SCH_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError )
         return false;
     }
 
+    if( aCaller )
+    {
+        aError = m_undoList.UndoRefusalAt( idx, *aCaller );
+
+        if( !aError.empty() )
+            return false;
+    }
+
     m_toolManager->ProcessEvent( { TC_MESSAGE, TA_UNDO_REDO_PRE, AS_GLOBAL } );
-    takeBack( true, idx );
+    takeBack( true, idx, aTakenBack );
 
     if( SCH_SELECTION_TOOL* selTool = m_toolManager->GetTool<SCH_SELECTION_TOOL>() )
         selTool->RebuildSelection();
@@ -306,7 +336,7 @@ bool SCH_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError )
 }
 
 
-void SCH_EDIT_FRAME::takeBack( bool aUndo, int idx )
+void SCH_EDIT_FRAME::takeBack( bool aUndo, int idx, std::vector<uint64_t>* aTakenBack )
 {
     // The change at idx, plus every newer change of another actor that touches the same items
     // (taken back first, newest first), so the rest of the stack stays valid.
@@ -321,6 +351,20 @@ void SCH_EDIT_FRAME::takeBack( bool aUndo, int idx )
 
     PICKED_ITEMS_LIST* mine = stack.Extract( idx );
     lists.push_back( mine );
+
+    // The agent whose change someone else takes back (the person, the session owner) hears of it
+    if( mine->IsAgent() && COEDIT::ActorIdentity( mine->GetActor() ) != COEDIT::ActorIdentity( actor ) )
+    {
+        COEDIT::NOTICE notice;
+        notice.kind = aUndo ? "undone" : "redone";
+        notice.actor = mine->GetActor();
+        notice.doc = "sch";
+        notice.json = nlohmann::json(
+                { { "seq", mine->GetSeq() },
+                  { "description", mine->GetDescription().ToStdString( wxConvUTF8 ) },
+                  { "by", actor.empty() ? "person" : actor } } ).dump();
+        COEDIT::PostNotice( notice );
+    }
 
     for( PICKED_ITEMS_LIST* list : lists )
     {
@@ -340,8 +384,16 @@ void SCH_EDIT_FRAME::takeBack( bool aUndo, int idx )
 
         PutDataInPreviousState( list );
 
+        if( aTakenBack )
+            aTakenBack->push_back( list->GetSeq() );
+
+        // Logged under who takes it back (the caller; "" = the person in KiCad), naming the change
         COEDIT::CHANGE change = COEDIT::ChangeFromUndoList( *list, "sch" );
         change.undo = true;
+        change.undidActor = change.actor;
+        change.actor = actor;
+        change.undid = list->GetSeq();
+        change.redo = !aUndo;
         COEDIT::RecordChange( std::move( change ) );
 
         list->ReversePickersListOrder();

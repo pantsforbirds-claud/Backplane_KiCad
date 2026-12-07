@@ -83,7 +83,8 @@ protected:
     std::unique_ptr<COMMIT> createCommit() override;
 
     COEDIT::HOLDS currentHolds() override;
-    bool undoChangeBySeq( uint64_t aSeq, std::string& aError ) override;
+    bool undoChangeBySeq( uint64_t aSeq, std::string& aError, const COEDIT::UNDO_CALLER* aCaller,
+                          std::vector<uint64_t>* aTakenBack ) override;
 
     EDA_ITEM* resolveLiveItem( const KIID& aId ) override;
 

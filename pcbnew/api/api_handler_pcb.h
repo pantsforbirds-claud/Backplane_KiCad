@@ -398,7 +398,8 @@ protected:
     void showAgentGhost( const google::protobuf::Any& aAgent, const wxString& aLabel,
                          bool aShow ) override;
 
-    bool undoChangeBySeq( uint64_t aSeq, std::string& aError ) override;
+    bool undoChangeBySeq( uint64_t aSeq, std::string& aError, const COEDIT::UNDO_CALLER* aCaller,
+                          std::vector<uint64_t>* aTakenBack ) override;
 
     void onItemsCommitted() override;
 

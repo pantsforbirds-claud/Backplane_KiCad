@@ -456,10 +456,12 @@ API_HANDLER_SCH::API_HANDLER_SCH( std::shared_ptr<SCH_CONTEXT> aContext,
 }
 
 
-bool API_HANDLER_SCH::undoChangeBySeq( uint64_t aSeq, std::string& aError )
+bool API_HANDLER_SCH::undoChangeBySeq( uint64_t aSeq, std::string& aError,
+                                     const COEDIT::UNDO_CALLER* aCaller,
+                                     std::vector<uint64_t>* aTakenBack )
 {
     if( m_frame )
-        return static_cast<SCH_EDIT_FRAME*>( m_frame )->UndoChangeBySeq( aSeq, aError );
+        return static_cast<SCH_EDIT_FRAME*>( m_frame )->UndoChangeBySeq( aSeq, aError, aCaller, aTakenBack );
 
     aError = "the headless server keeps no undo history";
     return false;

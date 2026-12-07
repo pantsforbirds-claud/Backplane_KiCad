@@ -264,7 +264,7 @@ static bool undoListContainsDrillMap( const PICKED_ITEMS_LIST* aList )
 }
 
 
-void PCB_BASE_EDIT_FRAME::coeditRecord( PICKED_ITEMS_LIST& aList, bool aUndo )
+void PCB_BASE_EDIT_FRAME::coeditRecord( PICKED_ITEMS_LIST& aList, bool aUndo, bool aRedo )
 {
     // Debug (BACKPLANE_COEDIT_CHECK=1): after every pushed change, two footprints must never
     // share a KIID.  Logs the change that made one.
@@ -298,6 +298,16 @@ void PCB_BASE_EDIT_FRAME::coeditRecord( PICKED_ITEMS_LIST& aList, bool aUndo )
     COEDIT::CHANGE change = COEDIT::ChangeFromUndoList(
             aList, IsType( FRAME_PCB_EDITOR ) ? "pcb" : "footprint" );
     change.undo = aUndo;
+
+    if( aUndo )
+    {
+        // Who took it back (the caller; "" = the person in KiCad), and which change it was
+        change.undidActor = change.actor;
+        change.actor = COEDIT::CurrentActor();
+        change.undid = aList.GetSeq();
+        change.redo = aRedo;
+    }
+
     uint64_t seq = COEDIT::RecordChange( std::move( change ) );
 
     if( !aUndo )
@@ -417,7 +427,7 @@ void PCB_BASE_EDIT_FRAME::applyUndoRedo( std::vector<PICKED_ITEMS_LIST*>& aLists
 
         PutDataInPreviousState( list, listShapes );
 
-        coeditRecord( *list, true );
+        coeditRecord( *list, true, !aUndo );
 
         // Put the old list in the other stack
         list->ReversePickersListOrder();
@@ -454,7 +464,29 @@ void PCB_BASE_EDIT_FRAME::applyUndoRedo( std::vector<PICKED_ITEMS_LIST*>& aLists
 std::vector<PICKED_ITEMS_LIST*> PCB_BASE_EDIT_FRAME::takeForUndoRedo( UNDO_REDO_CONTAINER& aStack,
                                                                       const std::string& aActor )
 {
-    return takeAt( aStack, aStack.FindNewest( aActor ), aActor );
+    int idx = aStack.FindNewest( aActor );
+
+    // An API client's own undo or redo (RunAction common.undo/redo) never takes another actor's
+    // newer change on the same items with it, as UndoAgentChange (docs/backplane/coedit.md)
+    if( idx >= 0 && !aActor.empty() )
+    {
+        COEDIT::UNDO_CALLER caller;
+        caller.actor = aActor;
+
+        if( std::string why = aStack.UndoRefusalAt( idx, caller ); !why.empty() )
+        {
+            COEDIT::NOTICE notice;
+            notice.kind = &aStack == &m_redoList ? "redo_refused" : "undo_refused";
+            notice.actor = aActor;
+            notice.doc = IsType( FRAME_PCB_EDITOR ) ? "pcb" : "footprint";
+            notice.json = nlohmann::json( { { "seq", aStack.m_CommandsList[idx]->GetSeq() },
+                                            { "why", why } } ).dump();
+            COEDIT::PostNotice( notice );
+            return {};
+        }
+    }
+
+    return takeAt( aStack, idx, aActor );
 }
 
 
@@ -478,6 +510,20 @@ std::vector<PICKED_ITEMS_LIST*> PCB_BASE_EDIT_FRAME::takeAt( UNDO_REDO_CONTAINER
     PICKED_ITEMS_LIST* mine = aStack.Extract( aIndex );
     lists.push_back( mine );
 
+    // The agent whose change someone else takes back (the person, the session owner) hears of it
+    if( mine->IsAgent() && COEDIT::ActorIdentity( mine->GetActor() ) != COEDIT::ActorIdentity( aBy ) )
+    {
+        COEDIT::NOTICE notice;
+        notice.kind = &aStack == &m_redoList ? "redone" : "undone";
+        notice.actor = mine->GetActor();
+        notice.doc = IsType( FRAME_PCB_EDITOR ) ? "pcb" : "footprint";
+        notice.json = nlohmann::json(
+                { { "seq", mine->GetSeq() },
+                  { "description", mine->GetDescription().ToStdString( wxConvUTF8 ) },
+                  { "by", aBy.empty() ? "person" : aBy } } ).dump();
+        COEDIT::PostNotice( notice );
+    }
+
     for( PICKED_ITEMS_LIST* other : lists )
     {
         if( other == mine || !other->IsAgent() )
@@ -499,7 +545,9 @@ std::vector<PICKED_ITEMS_LIST*> PCB_BASE_EDIT_FRAME::takeAt( UNDO_REDO_CONTAINER
 }
 
 
-bool PCB_BASE_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError )
+bool PCB_BASE_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError,
+                                           const COEDIT::UNDO_CALLER* aCaller,
+                                           std::vector<uint64_t>* aTakenBack )
 {
     if( UndoRedoBlocked() )
     {
@@ -511,7 +559,22 @@ bool PCB_BASE_EDIT_FRAME::UndoChangeBySeq( uint64_t aSeq, std::string& aError )
     {
         if( m_undoList.m_CommandsList[ii]->GetSeq() == aSeq )
         {
+            if( aCaller )
+            {
+                aError = m_undoList.UndoRefusalAt( ii, *aCaller );
+
+                if( !aError.empty() )
+                    return false;
+            }
+
             std::vector<PICKED_ITEMS_LIST*> lists = takeAt( m_undoList, ii, COEDIT::CurrentActor() );
+
+            if( aTakenBack )
+            {
+                for( PICKED_ITEMS_LIST* list : lists )
+                    aTakenBack->push_back( list->GetSeq() );
+            }
+
             applyUndoRedo( lists, true );
             return true;
         }

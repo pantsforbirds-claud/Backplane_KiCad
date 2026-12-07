@@ -23,6 +23,7 @@
 
 #include <api/api_handler.h>
 #include <backplane_coedit.h>
+#include <backplane_coedit_policy.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/backplane/coedit.pb.h>
 #include <base_units.h>
@@ -119,8 +120,11 @@ protected:
     HANDLER_RESULT<kiapi::backplane::coedit::UndoAgentChangeResponse> handleUndoAgentChange(
         const HANDLER_CONTEXT<kiapi::backplane::coedit::UndoAgentChange>& aCtx );
 
-    /// Undo the change with this change-log seq (and newer changes on the same items).
-    virtual bool undoChangeBySeq( uint64_t aSeq, std::string& aError )
+    /// Undo the change with this change-log seq (and newer changes on the same items), when
+    /// aCaller may (COEDIT::UndoRefusal); aTakenBack gets the seqs taken back.
+    virtual bool undoChangeBySeq( uint64_t aSeq, std::string& aError,
+                                  const COEDIT::UNDO_CALLER* aCaller,
+                                  std::vector<uint64_t>* aTakenBack )
     {
         aError = "this editor cannot undo agent changes";
         return false;
