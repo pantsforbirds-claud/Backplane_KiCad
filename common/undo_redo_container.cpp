@@ -490,6 +490,31 @@ std::vector<int> UNDO_REDO_CONTAINER::DependentsAfter( int aIndex ) const
 }
 
 
+std::string UNDO_REDO_CONTAINER::UndoRefusalAt( int aIndex,
+                                                const COEDIT::UNDO_CALLER& aCaller ) const
+{
+    auto entry =
+            []( const PICKED_ITEMS_LIST* aList )
+            {
+                COEDIT::UNDO_ENTRY e;
+                e.seq = aList->GetSeq();
+                e.actor = aList->GetActor();
+                e.description = aList->GetDescription().ToStdString( wxConvUTF8 );
+                return e;
+            };
+
+    std::vector<COEDIT::UNDO_ENTRY> deps;
+
+    // Newest first, as they would go back
+    std::vector<int> after = DependentsAfter( aIndex );
+
+    for( auto it = after.rbegin(); it != after.rend(); ++it )
+        deps.push_back( entry( m_CommandsList[*it] ) );
+
+    return COEDIT::UndoRefusal( aCaller, entry( m_CommandsList[aIndex] ), deps );
+}
+
+
 PICKED_ITEMS_LIST* UNDO_REDO_CONTAINER::Extract( int aIndex )
 {
     if( aIndex < 0 || aIndex >= (int) m_CommandsList.size() )

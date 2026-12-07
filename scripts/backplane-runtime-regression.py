@@ -29,7 +29,7 @@ CAPABILITIES = {"api-server", "headless-pcb", "headless-sch", "export-v10", "par
                 "api-field-fixes", "sketch-route-width", "plan-view-api", "plan-select",
                 "global-tables-seeded", "sim-run", "sim-frame", "sim-run-points-cap",
                 "sim-thin-minmax", "headless-no-lock", "embed-autopanels", "embed-gl-fallback",
-                "sketch-route-2"}
+                "sketch-route-2", "coedit-undo-actor"}
 if sys.platform == "win32":
     # Windows only: the prewarm never takes the keyboard (verified on Windows)
     CAPABILITIES.add("prewarm-keeps-focus")

@@ -773,7 +773,11 @@ public:
 
     /// Undo the change with this change-log number (an agent's, from the Agents panel or
     /// UndoAgentChange), with every newer change that touches the same items.
-    bool UndoChangeBySeq( uint64_t aSeq, std::string& aError );
+    /// With aCaller (an API request) only when it may (UNDO_REDO_CONTAINER::UndoRefusalAt);
+    /// aTakenBack gets the seqs taken back, dependents first.
+    bool UndoChangeBySeq( uint64_t aSeq, std::string& aError,
+                          const COEDIT::UNDO_CALLER* aCaller = nullptr,
+                          std::vector<uint64_t>* aTakenBack = nullptr );
 
     /// After a change is pushed: per-actor redo clearing and the change log.
     void coeditPushed( PICKED_ITEMS_LIST& aList );
@@ -1226,7 +1230,7 @@ private:
 
     bool                        m_embedRepairNoticeShown = false;   ///< said once per session
 
-    void takeBack( bool aUndo, int aIndex );
+    void takeBack( bool aUndo, int aIndex, std::vector<uint64_t>* aTakenBack = nullptr );
 };
 
 

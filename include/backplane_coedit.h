@@ -105,6 +105,10 @@ struct KICOMMON_API CHANGE
     std::vector<std::string> deleted;
     bool                     rebased = false;
     bool                     undo = false; ///< an undo or redo of an earlier change
+    uint64_t                 undid = 0;    ///< undo/redo: the seq of the change taken back or redone
+    std::string              undidActor;   ///< undo/redo: that change's actor (the record's own
+                                           ///< actor is the caller's: who took it back)
+    bool                     redo = false; ///< a redo (undo is set too)
     int64_t                  at = 0;       ///< when, ms since the epoch (set by RecordChange)
 };
 

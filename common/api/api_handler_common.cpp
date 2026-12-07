@@ -30,6 +30,7 @@
 #include <api/api_task_scheduler.h>
 #include <build_version.h>
 #include <backplane_build_version.h>
+#include <backplane_coedit_policy.h>
 #include <eda_shape.h>
 #include <eda_text.h>
 #include <gestfich.h>
@@ -58,6 +59,9 @@ API_HANDLER_COMMON::API_HANDLER_COMMON() :
             &API_HANDLER_COMMON::handleGetCapabilities );
     registerHandler<GetKiCadBinaryPath, PathResponse>(
             &API_HANDLER_COMMON::handleGetKiCadBinaryPath );
+    registerHandler<kiapi::backplane::coedit::ClaimSessionOwner,
+                    kiapi::backplane::coedit::ClaimSessionOwnerResponse>(
+            &API_HANDLER_COMMON::handleClaimSessionOwner );
     registerHandler<GetPaths, GetPathsResponse>( &API_HANDLER_COMMON::handleGetPaths );
     registerHandler<GetNetClasses, NetClassesResponse>( &API_HANDLER_COMMON::handleGetNetClasses );
     registerHandler<SetNetClasses, Empty>( &API_HANDLER_COMMON::handleSetNetClasses );
@@ -101,6 +105,27 @@ HANDLER_RESULT<GetVersionResponse> API_HANDLER_COMMON::handleGetVersion(
     reply.mutable_version()->set_minor( std::get<1>( version ) );
     reply.mutable_version()->set_patch( std::get<2>( version ) );
 
+    return reply;
+}
+
+
+HANDLER_RESULT<kiapi::backplane::coedit::ClaimSessionOwnerResponse>
+API_HANDLER_COMMON::handleClaimSessionOwner(
+        const HANDLER_CONTEXT<kiapi::backplane::coedit::ClaimSessionOwner>& )
+{
+    std::string error;
+    std::string key = COEDIT::SESSION_OWNER::Claim( error );
+
+    if( key.empty() )
+    {
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+        e.set_error_message( error );
+        return tl::unexpected( e );
+    }
+
+    kiapi::backplane::coedit::ClaimSessionOwnerResponse reply;
+    reply.set_owner_key( key );
     return reply;
 }
 

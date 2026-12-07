@@ -641,8 +641,16 @@ void KICAD_API_SERVER::handleApiRequestString( std::string& aRequestString )
         return;
     }
 
+    // The session owner's key (coedit ClaimSessionOwner, UndoAgentChange.owner_key) never goes to
+    // the API log
+    const bool secret = request.message().type_url().ends_with( ".ClaimSessionOwner" )
+                        || request.message().type_url().ends_with( ".UndoAgentChange" );
+
     if( ADVANCED_CFG::GetCfg().m_EnableAPILogging )
-        log( "Request: " + request.Utf8DebugString() );
+    {
+        log( secret ? "Request: " + request.message().type_url() + " (not logged: a key)\n"
+                    : "Request: " + request.Utf8DebugString() );
+    }
 
     if( BACKPLANE_EMBED::Get().Tracing() )
     {
@@ -859,7 +867,7 @@ void KICAD_API_SERVER::handleApiRequestString( std::string& aRequestString )
         m_server->Reply( result->SerializeAsString() );
 
         if( ADVANCED_CFG::GetCfg().m_EnableAPILogging )
-            log( "Response: " + result->Utf8DebugString() );
+            log( secret ? "Response: (not logged: a key)\n" : "Response: " + result->Utf8DebugString() );
     }
     else
     {

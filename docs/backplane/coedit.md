@@ -160,6 +160,51 @@ The documents beside the board are edited by both sides too, and used to lose ed
 Both editors implement this (`PCB_BASE_EDIT_FRAME`, `SCH_EDIT_FRAME`); the shared logic is in
 `UNDO_REDO_CONTAINER` helpers (`FindNewest(actor)`, `Overlapping(list, after)`).
 
+## Who may undo over the API (pfb.2, capability `coedit-undo-actor`)
+
+KiCad's own undo (the person: Ctrl+Z, the Agents panel's **Undo this change**) is as above. An API
+client's `UndoAgentChange{seq}` is checked first (`COEDIT::UndoRefusal`,
+`common/backplane_coedit_policy.cpp`, through `UNDO_REDO_CONTAINER::UndoRefusalAt`):
+
+- A client takes back only its own actor's changes (`ActorForClient` of its client name;
+  `agent:t1#2` and `agent:t1` are one actor), and only when every newer change on the same items
+  that would go back with it (`DependentsAfter`) is its own too. Otherwise the answer is
+  `undone: false` with the reason in `error`, naming the change in the way, and nothing changes.
+- The person's changes (actor `""`: KiCad's own and those of `person:` clients) never go back over
+  the API, whoever asks: the person takes them back in KiCad.
+- The **session owner** may also take back any agent's (`agent:`) change, with agent changes that
+  depend on it (never the person's). It is the host that launched this KiCad for the person (claud's
+  session daemon, whose console offers Undo on an agent's change). The launcher sets
+  `BACKPLANE_COEDIT_OWNER=claim` in KiCad's environment and sends `ClaimSessionOwner` before any
+  agent can reach the socket; the first claim gets a random 256-bit key, every later one is refused,
+  and the launcher fails closed if its own claim is refused. The key is only in the two processes'
+  memory (never a file, the environment or the API log). It goes in `UndoAgentChange.owner_key`; a
+  wrong key is refused, never treated as none. Without the variable (Backplane's hub, the headless
+  server) there is no owner and every client is checked as above.
+- The reply lists `taken_back`: the seqs that went back, dependents first.
+- An API client's own undo or redo through `RunAction` (`common.Interactive.undo`/`redo`: its
+  newest change) follows the same rule: when another actor's newer change touches the same items
+  nothing is undone, and the client gets an `undo_refused` (`redo_refused`) notice saying why.
+
+Client names are declared by the client, so the actor check holds agents that go through their
+host (claud's MCP, Backplane's hub) to their own changes; it is not a boundary against a process
+that can open the socket and name itself anything. The person's changes are out of the API's
+reach either way, and the owner's key cannot be had by naming oneself.
+
+## Undo records and notices
+
+- An undo or redo is logged (`GetChanges`, `ET_DOCUMENT_EDITED`) as a change of its own with
+  `undo: true`, under **who took it back** (the caller; `""` = the person in KiCad), with `undid`
+  (the seq of the change it took back), `undid_actor` (that change's actor) and `redo`.
+- Notices (`GetNotices{actor, clear}`, also pushed as `ET_AGENT_NOTICE`): `undone` (or `redone`)
+  to an agent when someone else (the person, the session owner) takes back its change;
+  `undo_took_back` to an agent whose newer change went back with someone's undo; `deferred`,
+  `rebased`, `dropped`, `collision` as above; `undo_refused` / `redo_refused` (RunAction, above). `GetNotices` with no actor returns the caller's own
+  (by its client name). Before pfb.2 an agent heard nothing when its own change was taken back by
+  someone else, only when a dependent change went back with another one, so the hosts' notice polls
+  stayed empty in ordinary use.
+
+
 ## Attribution
 
 After an agent group is pushed, the touched items' bounding boxes flash (`AGENT_EDIT_FLASH`, a
@@ -218,6 +263,11 @@ edits: no prompt, no busy, nothing lost; (3) the agent edits a rule while anothe
 another, and net classes from both: everything survives, live and saved.
 
 `qa/backplane/merge_test.cpp`: the JSON and per-rule merges.
+
+`qa/tests/common/test_backplane_coedit_policy.cpp` (qa_common; CI also builds it alone): who may
+undo what, the session owner's claim and key. `scripts/backplane-coedit-undo-actor-check.py` (CI, on
+the release, embedded on Xvfb): the same over IPC on a board and a schematic, undo records,
+`taken_back` and notices.
 
 ## Schematic files another writer saved
 

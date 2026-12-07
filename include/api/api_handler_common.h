@@ -27,6 +27,7 @@
 
 #include <api/api_handler.h>
 #include <api/backplane/capabilities.pb.h>
+#include <api/backplane/coedit.pb.h>
 #include <api/common/commands/base_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
 #include <api/common/tasks.pb.h>
@@ -80,6 +81,10 @@ private:
 
     HANDLER_RESULT<kiapi::backplane::GetCapabilitiesResponse> handleGetCapabilities(
         const HANDLER_CONTEXT<kiapi::backplane::GetCapabilities>& aCtx );
+
+    /// Co-editing: the session owner's key, once (COEDIT::SESSION_OWNER).
+    HANDLER_RESULT<kiapi::backplane::coedit::ClaimSessionOwnerResponse> handleClaimSessionOwner(
+        const HANDLER_CONTEXT<kiapi::backplane::coedit::ClaimSessionOwner>& aCtx );
 
     HANDLER_RESULT<commands::PathResponse> handleGetKiCadBinaryPath(
         const HANDLER_CONTEXT<commands::GetKiCadBinaryPath>& aCtx );

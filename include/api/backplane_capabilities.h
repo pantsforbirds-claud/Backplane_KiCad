@@ -69,6 +69,9 @@ inline constexpr auto CAPABILITIES = std::to_array<const char*>( {
     "global-tables-seeded", // a config home with no global library table gets the runtime's default
                             // (<stock data>/<table>) at first start, never over an existing one;
                             // ${BACKPLANE_KICAD_LIBRARY} defaults to <stock data>/backplane-library
+    "coedit-undo-actor", // UndoAgentChange: a client undoes only its own changes, never the person's;
+                         // the session owner (ClaimSessionOwner) any agent's; undo records are the
+                         // caller's and name the change (Change.undid, undid_actor, redo)
     "sketch-route-2",  // SketchRoute routes with the board's own kinds of via (laser micro vias, stacked,
                        // made like the board's), keeps tracks off plane layers, holds to rules that
                        // depend on the place, leaves a boxed-in pad any free way, takes routes up and

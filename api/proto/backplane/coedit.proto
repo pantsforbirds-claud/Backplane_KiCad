@@ -42,6 +42,11 @@ message Change
   repeated string deleted     = 7;
   bool            rebased     = 8;  // a deferred agent operation, applied after the person's edit
   bool            undo        = 9;  // an undo or redo
+  // An undo or redo record (pfb.2, capability "coedit-undo-actor"): its actor is who took the change
+  // back (the caller, "" = the person in KiCad), not the change's own; these name the change.
+  uint64          undid       = 10; // the seq of the change taken back (or redone)
+  string          undid_actor = 11; // that change's actor ("" = the person)
+  bool            redo        = 12; // a redo (undo is set too)
 }
 
 // Changes after `since` (0 = all kept, the newest 4096), optionally of one document kind.
@@ -163,14 +168,37 @@ message SetAgentActivityResponse
 
 // Undo one agent change by its change-log seq (and any newer change touching the same items,
 // newest first, each reported in a notice).  The person's Agents panel does the same.
+//
+// Who may (pfb.2, capability "coedit-undo-actor"): a client takes back only its own actor's changes
+// (its client name; "agent:t1#2" and "agent:t1" are one actor), and only when every newer change
+// that would go back with it is its own too.  The person's changes are never taken back over the
+// API, whoever asks: the person undoes them in KiCad.  The session owner (owner_key from
+// ClaimSessionOwner) may also take back any agent's ("agent:") change.  A refusal is undone=false
+// with the reason in error; nothing changes.
 message UndoAgentChange
 {
-  kiapi.common.types.DocumentSpecifier document = 1;
-  uint64 seq = 2;
+  kiapi.common.types.DocumentSpecifier document  = 1;
+  uint64                               seq       = 2;
+  string                               owner_key = 3;  // the session owner's key; a wrong one is refused
 }
 
 message UndoAgentChangeResponse
 {
-  bool   undone = 1;
-  string error  = 2;
+  bool            undone     = 1;
+  string          error      = 2;
+  repeated uint64 taken_back = 3;  // the seqs taken back: newer dependent changes first, then seq
+}
+
+// The session owner: the host that launched this KiCad for the person (claud's session daemon)
+// and may undo any agent's change for them.  Offered only when KiCad was started with
+// BACKPLANE_COEDIT_OWNER=claim in its environment, and only once: the first claim gets a fresh
+// random key, every later one is refused (AS_BAD_REQUEST).  So the launcher claims it before any
+// agent can reach the socket, and fails closed when its claim is refused.
+message ClaimSessionOwner
+{
+}
+
+message ClaimSessionOwnerResponse
+{
+  string owner_key = 1;
 }

@@ -141,7 +141,9 @@ public:
 
 protected:
     /// Co-editing (docs/backplane/coedit.md).
-    void coeditRecord( PICKED_ITEMS_LIST& aList, bool aUndo );
+    /// aUndo: an undo or redo record (aRedo: a redo) of aList, logged under the current actor
+    /// (who takes it back) and naming aList's change.
+    void coeditRecord( PICKED_ITEMS_LIST& aList, bool aUndo, bool aRedo = false );
     void applyUndoRedo( std::vector<PICKED_ITEMS_LIST*>& aLists, bool aUndo );
     std::vector<PICKED_ITEMS_LIST*> takeForUndoRedo( UNDO_REDO_CONTAINER& aStack,
                                                      const std::string& aActor );
@@ -161,7 +163,11 @@ public:
     void ShowAgentZones( const std::vector<AGENT_EDIT_FLASH_ZONE>& aZones, bool aRefresh = true );
 
     /// Co-editing: undo one change by its change-log seq (the Agents panel, UndoAgentChange).
-    bool UndoChangeBySeq( uint64_t aSeq, std::string& aError );
+    /// With aCaller (an API request) only when it may (UNDO_REDO_CONTAINER::UndoRefusalAt);
+    /// aTakenBack gets the seqs taken back, dependents first.
+    bool UndoChangeBySeq( uint64_t aSeq, std::string& aError,
+                          const COEDIT::UNDO_CALLER* aCaller = nullptr,
+                          std::vector<uint64_t>* aTakenBack = nullptr );
 
     /// Co-editing collision "See both": the agent's version of an item over the person's.
     void ShowAgentGhost( bool aShow, const BOX2I& aMine = BOX2I(), const BOX2I& aAgents = BOX2I(),

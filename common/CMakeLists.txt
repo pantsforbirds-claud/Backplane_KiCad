@@ -409,6 +409,7 @@ set( KICOMMON_SRCS
     backplane_embed.cpp
     embed_host_order.cpp
     backplane_coedit.cpp
+    backplane_coedit_policy.cpp
     backplane_merge.cpp
     backplane_embed_comment.cpp
     backplane_embed_progress.cpp

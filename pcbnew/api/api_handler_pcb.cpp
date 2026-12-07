@@ -4539,10 +4539,12 @@ void API_HANDLER_PCB::showAgentGhost( const google::protobuf::Any& aAgent, const
 }
 
 
-bool API_HANDLER_PCB::undoChangeBySeq( uint64_t aSeq, std::string& aError )
+bool API_HANDLER_PCB::undoChangeBySeq( uint64_t aSeq, std::string& aError,
+                                     const COEDIT::UNDO_CALLER* aCaller,
+                                     std::vector<uint64_t>* aTakenBack )
 {
     if( PCB_EDIT_FRAME* f = frame() )
-        return f->UndoChangeBySeq( aSeq, aError );
+        return f->UndoChangeBySeq( aSeq, aError, aCaller, aTakenBack );
 
     aError = "the headless server keeps no undo history";
     return false;

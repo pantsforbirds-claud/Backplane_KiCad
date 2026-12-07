@@ -31,6 +31,8 @@
 #include <cstdint>
 #include <wx/string.h>
 
+#include <backplane_coedit_policy.h>
+
 class EDA_ITEM;
 class PICKED_ITEMS_LIST;
 class BASE_SCREEN;
@@ -326,6 +328,13 @@ public:
      * stack stays valid (docs/backplane/coedit.md).
      */
     std::vector<int> DependentsAfter( int aIndex ) const;
+
+    /**
+     * Why aCaller may not take back the command at aIndex with its dependents (DependentsAfter),
+     * or empty when it may (COEDIT::UndoRefusal).  An API undo asks this first; KiCad's own undo
+     * (the person: Ctrl+Z, the Agents panel) does not.
+     */
+    std::string UndoRefusalAt( int aIndex, const COEDIT::UNDO_CALLER& aCaller ) const;
 
     /// Removes and returns the command at aIndex.
     PICKED_ITEMS_LIST* Extract( int aIndex );
